@@ -1,15 +1,18 @@
 """Streamlit dashboard:  streamlit run dashboard.py"""
 from __future__ import annotations
 
+import os
 from datetime import datetime, timedelta, timezone
 from html import escape
 from pathlib import Path
 
 import altair as alt
 import pandas as pd
+import requests
 import streamlit as st
 
 from tracker import analytics, db
+from tracker.config import config
 from tracker.ingest import sync_user
 from tracker.leetcode_client import LeetCodeClient, LeetCodeError
 
@@ -44,6 +47,32 @@ def hover_bars(data: pd.DataFrame, x: alt.X, y: alt.Y, field: str, tooltip) -> a
     ).add_params(hover)
 
 
+def hosted_source() -> tuple[str, str] | None:
+    """(data repo, token) from Streamlit secrets, or None when running locally."""
+    try:
+        return st.secrets["DATA_REPO"], st.secrets["DATA_TOKEN"]
+    except (FileNotFoundError, KeyError):
+        return None
+
+
+@st.cache_data(ttl=600, show_spinner="Loading data…")
+def download_db(repo: str, token: str) -> bytes:
+    resp = requests.get(f"https://api.github.com/repos/{repo}/contents/data/tracker.db",
+                        headers={"Authorization": f"Bearer {token}",
+                                 "Accept": "application/vnd.github.raw+json"}, timeout=30)
+    resp.raise_for_status()
+    return resp.content
+
+
+# Hosted: refresh the database from the private data repo and hide the write controls.
+source = hosted_source()
+if source:
+    target = Path(config.db_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(f"{target.name}.{os.urandom(4).hex()}.tmp")
+    tmp.write_bytes(download_db(*source))
+    os.replace(tmp, target)
+
 # One connection per script run: Streamlit reruns on different threads, and
 # sqlite3 connections can't be shared across threads.
 conn = db.connect()
@@ -51,24 +80,25 @@ users = [u["username"] for u in db.list_users(conn)]
 
 # --- sidebar -------------------------------------------------------------------
 st.sidebar.title("🔥 Discipline Tracker")
-with st.sidebar.form("add"):
-    new_user = st.text_input("Track a LeetCode username")
-    if st.form_submit_button("Add & sync") and new_user.strip():
-        try:
-            db.add_user(conn, new_user.strip())
-            sync_user(conn, LeetCodeClient(), new_user.strip(), full_history=True)
-            st.success(f"Synced {new_user}")
-            st.rerun()
-        except LeetCodeError as exc:
-            conn.rollback()
-            st.error(str(exc))
+if not source:
+    with st.sidebar.form("add"):
+        new_user = st.text_input("Track a LeetCode username")
+        if st.form_submit_button("Add & sync") and new_user.strip():
+            try:
+                db.add_user(conn, new_user.strip())
+                sync_user(conn, LeetCodeClient(), new_user.strip(), full_history=True)
+                st.success(f"Synced {new_user}")
+                st.rerun()
+            except LeetCodeError as exc:
+                conn.rollback()
+                st.error(str(exc))
 
 if not users:
-    st.info("Add a LeetCode username in the sidebar to get started.")
+    st.info("No users tracked yet.")
     st.stop()
 
 username = st.sidebar.selectbox("User", users)
-if st.sidebar.button("Sync now"):
+if not source and st.sidebar.button("Sync now"):
     with st.spinner("Fetching from LeetCode…"):
         try:
             res = sync_user(conn, LeetCodeClient(), username)
