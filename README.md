@@ -1,63 +1,126 @@
-# LeetCode Discipline Tracker
+# 🔥 LeetCode Discipline Tracker
 
-Keeps a daily LeetCode habit going. It pulls each user's activity from LeetCode's GraphQL API and stores the full history in SQLite. From that history it works out streaks and patterns by day, week and month, sends Telegram reminders before a streak breaks, builds a daily practice plan, and shows progress in a Streamlit dashboard.
+**Automated progress tracking, streak protection and daily practice planning for LeetCode.**
 
-```
-LeetCode GraphQL ──► ingest ──► SQLite ──► analytics ──┬─► planner / recommender ──► Telegram
-                                                       └─► Streamlit dashboard
+![Python](https://img.shields.io/badge/Python-3776AB?logo=python&logoColor=white)
+![SQLite](https://img.shields.io/badge/SQLite-003B57?logo=sqlite&logoColor=white)
+![Streamlit](https://img.shields.io/badge/Streamlit-FF4B4B?logo=streamlit&logoColor=white)
+![Telegram](https://img.shields.io/badge/Telegram_Bot-26A5E4?logo=telegram&logoColor=white)
+![GraphQL](https://img.shields.io/badge/GraphQL-E10098?logo=graphql&logoColor=white)
+
+## 📈 Impact
+
+| 👥 Users | 📅 Practice consistency | ✅ Problems solved | 🗓️ Active days | 🏅 Milestone |
+|:---:|:---:|:---:|:---:|:---:|
+| **5+ peers** | **2× monthly active days** | **270** | **141** | **LeetCode 100 Days Badge** |
+
+<sub>Problems solved and active days are the author's, as of 23 December 2026.</sub>
+
+## 🎯 The Problem
+
+Consistency is the hardest part of interview preparation. Streaks break, motivation fades, and it is difficult to see whether you are actually improving over weeks and months.
+
+This project turns daily practice into a feedback loop: **collect → analyse → remind → recommend → visualise**.
+
+## ✨ Features
+
+- **Automatic sync:** pulls accepted submissions, the submission calendar and topic stats from LeetCode's GraphQL API
+- **Full progress history:** stores it per user in SQLite, with syncs that are safe to re-run
+- **Pattern analysis:** streaks, weekly and monthly summaries, weekday and hour patterns
+- **Weak-topic recommendations:** unsolved, free problems from your weakest topics, at a difficulty that fits your level
+- **Daily practice plans:** the daily challenge, recommendations and spaced-repetition reviews (7 and 30 days)
+- **Streak protection:** Telegram reminders, deduplicated to one streak reminder per user per day
+- **Animated dashboard:** a dark Streamlit UI with count-up stat cards, a streak status badge, a 12-month heatmap, hover-highlighted charts and topic progress bars
+- **Accessible motion:** CSS animations switch off for users who prefer reduced motion
+
+## 🖼️ Demo
+
+![Streak stats, activity heatmap and trends](docs/dashboard-overview.png)
+![Weekday and hour patterns, weakest topics and solved over time](docs/dashboard-patterns.png)
+![Recent accepted submissions](docs/recent-submissions.png)
+
+## 🏗️ Architecture
+
+```mermaid
+flowchart LR
+    A[LeetCode GraphQL API] --> B[Ingest]
+    B --> C[(SQLite)]
+    C --> D[Analytics]
+    D --> E[Planner and recommender]
+    D --> F[Streamlit dashboard]
+    D --> G[Telegram notifier]
+    E --> G
 ```
 
 | Module | Responsibility |
 |---|---|
-| `tracker/leetcode_client.py` | GraphQL queries (recent ACs, submission calendar, profile/tag stats, problem list, daily challenge), with retries |
+| `tracker/leetcode_client.py` | GraphQL queries, with retries and exponential backoff |
 | `tracker/db.py` | SQLite schema and data access |
-| `tracker/ingest.py` | Idempotent sync of a user into the DB |
-| `tracker/analytics.py` | Streaks, weekly/monthly summaries, weekday/hour patterns, weak topics |
-| `tracker/recommender.py` | Unsolved, free problems from the user's weakest topics at a difficulty that fits their level |
-| `tracker/planner.py` | Daily plan: daily challenge + recommendations + spaced-repetition reviews (7d / 30d) |
-| `tracker/notifier.py` | Telegram streak reminders and plans, sent at most once per user per day |
+| `tracker/ingest.py` | Idempotent user sync |
+| `tracker/analytics.py` | Streaks, summaries, patterns, weak topics |
+| `tracker/recommender.py` | Problem selection |
+| `tracker/planner.py` | Daily plan building |
+| `tracker/notifier.py` | Telegram plans and reminders |
 | `dashboard.py` | Streamlit UI |
+| `assets/dashboard.css` | Dashboard styling and animations |
 
-## Setup
+## 🛠️ Tech Stack
+
+Python · SQLite · LeetCode GraphQL API · Streamlit · Altair · pandas · Telegram Bot API · pytest
+
+## 🚀 Getting Started
 
 ```bash
-python3 -m venv .venv && source .venv/bin/activate
+git clone https://github.com/rangeshj13/leetcode_tracker.git
+cd leetcode_tracker
+python3 -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-cp .env.example .env    # add your Telegram bot token (from @BotFather)
+cp .env.example .env    # add your Telegram bot token from @BotFather
 ```
 
-To get a user's chat id, have them message your bot, then open
-`https://api.telegram.org/bot<TOKEN>/getUpdates` and read `message.chat.id`.
+To find a chat ID, message your bot, open `https://api.telegram.org/bot<TOKEN>/getUpdates` and read `message.chat.id`.
 
-## Usage
+## 💻 Usage
 
 ```bash
 python -m tracker add-user <leetcode_username> --chat-id <telegram_chat_id> --goal 3
-python -m tracker sync --full          # first run: pulls up to 5 years of calendar history
+python -m tracker sync --full          # first run: up to 5 years of calendar history
 python -m tracker stats <username>
 python -m tracker plan <username> --send
-python -m tracker remind               # streak reminders for anyone who hasn't solved today
+python -m tracker remind               # nudge anyone who hasn't solved today
 streamlit run dashboard.py
 ```
 
-### Scheduling (cron, times in UTC; LeetCode days roll over at 00:00 UTC)
+### ⏰ Automate with cron
+
+Times are in UTC, and LeetCode days roll over at 00:00 UTC.
 
 ```cron
-0 */3 * * *  cd /path/to/leetcode_tracker && .venv/bin/python -m tracker sync
-0 6 * * *    cd /path/to/leetcode_tracker && .venv/bin/python -m tracker send-plans
+0 */3 * * *   cd /path/to/leetcode_tracker && .venv/bin/python -m tracker sync
+0 6 * * *     cd /path/to/leetcode_tracker && .venv/bin/python -m tracker send-plans
 0 18,22 * * * cd /path/to/leetcode_tracker && .venv/bin/python -m tracker remind
 ```
 
-Reminders are deduplicated per day. If you want a second evening nudge, add another `kind` in `notifier.py`.
-
-## Notes and limits
-
-- LeetCode's public API returns only the **latest 20 accepted submissions**. Syncing often (every few hours) keeps the problem-level history complete. Day-level history comes from the submission calendar.
-- The calendar counts *all* submissions, not only accepted ones, so an active day there means at least one submission that day.
-- The GraphQL API is unofficial and can change without notice. All queries are in `leetcode_client.py`.
-
-## Tests
+## 🧪 Tests
 
 ```bash
 pytest -q
 ```
+
+## ⚠️ Limitations
+
+- The public API returns only the latest 20 accepted submissions, so sync every few hours to keep problem-level history complete.
+- The submission calendar counts all submissions, not only accepted ones.
+- The GraphQL API is unofficial and can change without notice.
+
+## 🗺️ Roadmap
+
+- [ ] Time reminders to each user's usual solving hour (the IST calculation is written and has tests; the notifier doesn't use it yet)
+
+## 👤 Author
+
+[@rangeshj13](https://github.com/rangeshj13)
+
+---
+
+<sub>This is an independent project and is not affiliated with or endorsed by LeetCode.</sub>
