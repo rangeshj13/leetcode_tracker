@@ -162,6 +162,7 @@ These come from LeetCode's public API, so the tracker works around them rather t
 |---|---|
 | Only the latest 20 accepted submissions are returned | Sync runs every 3 hours and keeps every submission it sees; run `sync` more often if you solve 20+ between syncs |
 | The calendar counts all submissions, not only accepted ones | Affects only streaks and the activity charts; solved counts, recommendations and reviews use accepted submissions |
+| The GraphQL API is unofficial and can change without notice | Requests retry with backoff, one user's failed sync doesn't stop the others, and failed notifications retry on the next run |
 
 ## 🗺️ Roadmap
 
