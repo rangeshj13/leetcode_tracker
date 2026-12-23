@@ -4,10 +4,17 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 
 from . import db
+
+IST = ZoneInfo("Asia/Kolkata")
+LOOKBACK_DAYS = 60
+MIN_ACTIVE_DAYS = 7
+DEFAULT_REMINDER_HOUR = 20                  # IST
+EARLIEST_HOUR, LATEST_HOUR = 7, 22          # IST window for reminders
 
 
 @dataclass
@@ -50,6 +57,31 @@ def compute_streaks(days: set[str] | dict[str, int], today: date | None = None) 
         at_risk=current > 0 and not solved_today,
         last_active=active[-1].isoformat(),
     )
+
+
+def active_hour(timestamps: list[int], now: datetime | None = None) -> int:
+    """IST hour (7-22) at which to remind a user, from accepted-submission unix timestamps.
+
+    Uses the first solve of each LeetCode (UTC) day in the last LOOKBACK_DAYS days.
+    With fewer than MIN_ACTIVE_DAYS such days, returns DEFAULT_REMINDER_HOUR.
+    """
+    now = now or datetime.now(timezone.utc)
+    cutoff = (now - timedelta(days=LOOKBACK_DAYS)).timestamp()
+
+    first_solves: dict[date, int] = {}
+    for ts in sorted(timestamps):
+        if ts >= cutoff:
+            first_solves.setdefault(datetime.fromtimestamp(ts, tz=timezone.utc).date(), ts)
+    if len(first_solves) < MIN_ACTIVE_DAYS:
+        return DEFAULT_REMINDER_HOUR
+
+    hours = Counter(datetime.fromtimestamp(ts, tz=IST).hour for ts in first_solves.values())
+    # Neighbouring hours count half; 23 and 0 are neighbours. Ties go to the earlier hour.
+    peak = max(range(24), key=lambda h: hours[h] + 0.5 * (hours[(h - 1) % 24] + hours[(h + 1) % 24]))
+
+    if peak == 23 or peak < 6:
+        return LATEST_HOUR
+    return min(max(peak, EARLIEST_HOUR), LATEST_HOUR)
 
 
 def activity_frame(conn, username: str) -> pd.DataFrame:
