@@ -57,7 +57,9 @@ def test_send_email_uses_starttls_and_login(smtp):
 
 
 def test_send_email_port_465_uses_ssl(smtp, monkeypatch):
-    monkeypatch.setattr(notifier, "config", Config(smtp_host="h", smtp_port=465, smtp_from="f@x"))
+    # Every SMTP field is explicit: Config's defaults come from the developer's .env.
+    monkeypatch.setattr(notifier, "config", Config(smtp_host="h", smtp_port=465, smtp_from="f@x",
+                                                   smtp_user="", smtp_password=""))
     assert notifier.send_email("me@example.com", "S", "B")
     assert smtp.instances[0].tls is False and smtp.instances[0].logged_in is None
 
@@ -110,3 +112,24 @@ def test_old_database_gets_email_column(tmp_path):
     c = db.connect(str(path))
     assert db.get_user(c, "carol")["email"] is None
     c.close()
+
+
+def test_failed_send_is_retried_on_next_run(conn, smtp, monkeypatch):
+    db.add_user(conn, "bob", email="bob@example.com")
+    real_send = notifier.send_email
+    monkeypatch.setattr(notifier, "send_email", lambda *a: False)        # e.g. Gmail down
+    assert notifier.send_streak_reminders(conn, client=None, sync_first=False) == 0
+    monkeypatch.setattr(notifier, "send_email", real_send)               # next run works
+    assert notifier.send_streak_reminders(conn, client=None, sync_first=False) == 1
+    assert notifier.send_streak_reminders(conn, client=None, sync_first=False) == 0  # then deduplicated
+
+
+def test_plan_build_error_releases_claim(conn, smtp, monkeypatch):
+    db.add_user(conn, "bob", email="bob@example.com")
+    def broken(*a, **k):
+        raise RuntimeError("LeetCode down")
+    monkeypatch.setattr(notifier.planner, "build_plan", broken)
+    assert notifier.send_daily_plans(conn, client=None) == 0
+    monkeypatch.setattr(notifier.planner, "build_plan", lambda c, cl, n: {"x": 1})
+    monkeypatch.setattr(notifier.planner, "format_plan", lambda plan: "Plan text")
+    assert notifier.send_daily_plans(conn, client=None) == 1

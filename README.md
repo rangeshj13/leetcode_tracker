@@ -113,16 +113,18 @@ streamlit run dashboard.py
    python -m tracker test-notify <username>   # prints "Sent." on success
    ```
 
-Use `test-notify` to check your setup, not `remind` or `send-plans`: those record the day's message as sent
-even if delivery fails, so a failed run uses up that day's message.
+If a reminder or plan fails to send (wrong password, network down), nothing is recorded, so the next scheduled
+run tries again. `test-notify` has no daily limit, so use it while setting up.
 
 ### ⏰ Automate
 
 | Job | Default time (local) | What it does |
 |---|---|---|
 | `sync` | every 3 hours | pulls the latest activity (the API only returns the last 20 accepted submissions) |
-| `send-plans` | 08:00 | sends each user's daily practice plan |
-| `remind` | 20:00, 23:00 | reminds anyone who hasn't solved today; at most one reminder per user per day, so 23:00 is a fallback |
+| `send-plans` | 08:00, 12:00 | sends each user's daily practice plan; 12:00 only sends if 08:00 didn't get through |
+| `remind` | 20:00, 23:00 | reminds anyone who hasn't solved today; 23:00 only sends if 20:00 didn't get through |
+
+Each user gets at most one plan and one reminder per day. A send that fails isn't counted, so the later run retries it.
 
 LeetCode days roll over at 00:00 UTC (05:30 IST), so both reminder times fall before the streak can break.
 
@@ -142,7 +144,7 @@ Jobs are saved as `~/Library/LaunchAgents/com.leetcode-tracker.{sync,plans,remin
 
 ```cron
 0 */3 * * *   cd /path/to/leetcode_tracker && .venv/bin/python -m tracker sync       >> logs/cron.log 2>&1
-0 8 * * *     cd /path/to/leetcode_tracker && .venv/bin/python -m tracker send-plans >> logs/cron.log 2>&1
+0 8,12 * * *  cd /path/to/leetcode_tracker && .venv/bin/python -m tracker send-plans >> logs/cron.log 2>&1
 0 20,23 * * * cd /path/to/leetcode_tracker && .venv/bin/python -m tracker remind     >> logs/cron.log 2>&1
 ```
 
@@ -154,10 +156,12 @@ pytest -q
 
 ## ⚠️ Limitations
 
-- The public API returns only the latest 20 accepted submissions, so sync every few hours to keep problem-level history complete.
-- The submission calendar counts all submissions, not only accepted ones.
-- The GraphQL API is unofficial and can change without notice.
-- A message that fails to send still counts as sent for that day, so it isn't retried until the next day.
+These come from LeetCode's public API, so the tracker works around them rather than removing them.
+
+| Limitation | How it's handled |
+|---|---|
+| Only the latest 20 accepted submissions are returned | Sync runs every 3 hours and keeps every submission it sees; run `sync` more often if you solve 20+ between syncs |
+| The calendar counts all submissions, not only accepted ones | Affects only streaks and the activity charts; solved counts, recommendations and reviews use accepted submissions |
 
 ## 🗺️ Roadmap
 

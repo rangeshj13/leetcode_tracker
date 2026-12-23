@@ -86,6 +86,28 @@ def streak_subject(streak: analytics.StreakInfo) -> str:
     return "👋 No LeetCode problem solved today yet"
 
 
+def _send_once(conn, user, day: str, kind: str, compose) -> bool:
+    """Send at most one `kind` message per user per day.
+
+    The day's slot is claimed before sending, so overlapping runs can't both send, and released
+    if nothing was delivered (or composing failed), so the next scheduled run retries.
+    """
+    name = user["username"]
+    if not db.mark_notified(conn, name, day, kind):
+        return False
+    conn.commit()
+    try:
+        ok = deliver(user, *compose())
+    except Exception:
+        log.exception("%s for %s failed", kind, name)
+        ok = False
+    if not ok:
+        db.unmark_notified(conn, name, day, kind)
+        conn.commit()
+        log.warning("%s for %s not delivered; will retry on the next run", kind, name)
+    return ok
+
+
 def send_streak_reminders(conn, client: LeetCodeClient, sync_first: bool = True) -> int:
     """Remind every user with a notification channel who hasn't solved anything today.
 
@@ -105,9 +127,8 @@ def send_streak_reminders(conn, client: LeetCodeClient, sync_first: bool = True)
                 log.error("sync failed for %s: %s", name, exc)
         streak = analytics.compute_streaks(db.active_days(conn, name))
         msg = streak_message(name, streak)
-        if msg and db.mark_notified(conn, name, today_utc(), "streak"):
-            sent += deliver(user, streak_subject(streak), msg)
-            conn.commit()
+        if msg:
+            sent += _send_once(conn, user, today_utc(), "streak", lambda: (streak_subject(streak), msg))
     return sent
 
 
@@ -119,9 +140,7 @@ def send_daily_plans(conn, client: LeetCodeClient) -> int:
         if not has_channel(user):
             continue
         name = user["username"]
-        if not db.mark_notified(conn, name, today_utc(), "plan"):
-            continue
-        plan = planner.build_plan(conn, client, name)
-        sent += deliver(user, f"📋 Your LeetCode plan for {today_utc()}", planner.format_plan(plan))
-        conn.commit()
+        sent += _send_once(conn, user, today_utc(), "plan", lambda: (
+            f"📋 Your LeetCode plan for {today_utc()}",
+            planner.format_plan(planner.build_plan(conn, client, name))))
     return sent

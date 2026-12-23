@@ -45,7 +45,7 @@ EOF
 }
 
 write sync   sync       '<key>StartInterval</key><integer>10800</integer>'
-write plans  send-plans "<key>StartCalendarInterval</key>$(at 8)"
+write plans  send-plans "<key>StartCalendarInterval</key><array>$(at 8)$(at 12)</array>"
 write remind remind     "<key>StartCalendarInterval</key><array>$(at 20)$(at 23)</array>"
-echo "Installed: sync every 3h, plans at 08:00, reminders at 20:00 and 23:00 (local time)."
+echo "Installed: sync every 3h, plans at 08:00 (retry 12:00), reminders at 20:00 (retry 23:00), local time."
 echo "Logs: $PROJECT/logs/"

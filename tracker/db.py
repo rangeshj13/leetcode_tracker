@@ -178,6 +178,12 @@ def mark_notified(conn, username: str, day: str, kind: str) -> bool:
     return cur.rowcount > 0
 
 
+def unmark_notified(conn, username: str, day: str, kind: str) -> None:
+    """Release a claim from mark_notified after a failed send, so a later run retries it."""
+    conn.execute("DELETE FROM notifications WHERE username = ? AND day = ? AND kind = ?",
+                 (username, day, kind))
+
+
 # --- reads -------------------------------------------------------------------
 def active_days(conn, username: str) -> dict[str, int]:
     """Day -> activity count, merging calendar counts with tracked accepted submissions."""
