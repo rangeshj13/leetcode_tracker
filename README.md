@@ -34,11 +34,9 @@ This project turns daily practice into a feedback loop: **collect → analyse �
 - **Accessible motion:** CSS animations switch off for users who prefer reduced motion
 
 ## 🖼️ Demo
-
-![Streak stats, activity heatmap and trends](docs/dashboard-overview.png)
-![Weekday and hour patterns, weakest topics and solved over time](docs/dashboard-patterns.png)
-![Recent accepted submissions](docs/recent-submissions.png)
-
+![Streak stats, activity heatmap and trends](dashboard-overview_1.png)
+![Weekday and hour patterns, weakest topics and solved over time](dashboard-patterns_1.png)
+![Recent accepted submissions](recent-submissions_1.png)
 ## 🏗️ Architecture
 
 ```mermaid
