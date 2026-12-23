@@ -12,6 +12,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
     username         TEXT PRIMARY KEY,
     telegram_chat_id TEXT,
+    email            TEXT,
     daily_goal       INTEGER,
     created_at       TEXT DEFAULT (datetime('now'))
 );
@@ -76,7 +77,16 @@ def connect(path: str | None = None) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.executescript(SCHEMA)
+    _migrate(conn)
     return conn
+
+
+def _migrate(conn) -> None:
+    """Bring databases created by older versions up to the current schema."""
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(users)")}
+    if "email" not in cols:
+        conn.execute("ALTER TABLE users ADD COLUMN email TEXT")
+        conn.commit()
 
 
 @contextmanager
@@ -90,13 +100,15 @@ def session(path: str | None = None) -> Iterator[sqlite3.Connection]:
 
 
 # --- users -------------------------------------------------------------------
-def add_user(conn, username: str, chat_id: str | None = None, daily_goal: int | None = None) -> None:
+def add_user(conn, username: str, chat_id: str | None = None, daily_goal: int | None = None,
+             email: str | None = None) -> None:
     conn.execute(
-        """INSERT INTO users(username, telegram_chat_id, daily_goal) VALUES (?, ?, ?)
+        """INSERT INTO users(username, telegram_chat_id, daily_goal, email) VALUES (?, ?, ?, ?)
            ON CONFLICT(username) DO UPDATE SET
              telegram_chat_id = COALESCE(excluded.telegram_chat_id, users.telegram_chat_id),
-             daily_goal       = COALESCE(excluded.daily_goal, users.daily_goal)""",
-        (username, chat_id, daily_goal),
+             daily_goal       = COALESCE(excluded.daily_goal, users.daily_goal),
+             email            = COALESCE(excluded.email, users.email)""",
+        (username, chat_id, daily_goal, email),
     )
 
 

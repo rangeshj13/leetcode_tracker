@@ -29,7 +29,8 @@ This project turns daily practice into a feedback loop: **collect → analyse �
 - **Pattern analysis:** streaks, weekly and monthly summaries, weekday and hour patterns
 - **Weak-topic recommendations:** unsolved, free problems from your weakest topics, at a difficulty that fits your level
 - **Daily practice plans:** the daily challenge, recommendations and spaced-repetition reviews (7 and 30 days)
-- **Streak protection:** Telegram reminders, deduplicated to one streak reminder per user per day
+- **Streak protection:** reminders by Telegram and/or email, deduplicated to one streak reminder per user per day
+- **Hands-free scheduling:** one script sets up sync, morning plans and evening reminders on macOS (launchd), with cron lines for Linux
 - **Animated dashboard:** a dark Streamlit UI with count-up stat cards, a streak status badge, a 12-month heatmap, hover-highlighted charts and topic progress bars
 - **Accessible motion:** CSS animations switch off for users who prefer reduced motion
 
@@ -46,7 +47,7 @@ flowchart LR
     C --> D[Analytics]
     D --> E[Planner and recommender]
     D --> F[Streamlit dashboard]
-    D --> G[Telegram notifier]
+    D --> G[Notifier: Telegram + email]
     E --> G
 ```
 
@@ -58,13 +59,14 @@ flowchart LR
 | `tracker/analytics.py` | Streaks, summaries, patterns, weak topics |
 | `tracker/recommender.py` | Problem selection |
 | `tracker/planner.py` | Daily plan building |
-| `tracker/notifier.py` | Telegram plans and reminders |
+| `tracker/notifier.py` | Plans and reminders over Telegram and email (SMTP) |
 | `dashboard.py` | Streamlit UI |
 | `assets/dashboard.css` | Dashboard styling and animations |
+| `scripts/install-launchd.sh` | Schedules sync, plans and reminders on macOS |
 
 ## 🛠️ Tech Stack
 
-Python · SQLite · LeetCode GraphQL API · Streamlit · Altair · pandas · Telegram Bot API · pytest
+Python · SQLite · LeetCode GraphQL API · Streamlit · Altair · pandas · Telegram Bot API · SMTP · pytest
 
 ## 🚀 Getting Started
 
@@ -73,15 +75,20 @@ git clone https://github.com/rangeshj13/leetcode_tracker.git
 cd leetcode_tracker
 python3 -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-cp .env.example .env    # add your Telegram bot token from @BotFather
+cp .env.example .env    # add a Telegram bot token and/or SMTP settings
 ```
 
 To find a chat ID, message your bot, open `https://api.telegram.org/bot<TOKEN>/getUpdates` and read `message.chat.id`.
 
+For email, fill in the `SMTP_*` settings in `.env` (see [Email setup](#-email-setup-gmail)). Port 465 uses
+implicit TLS; any other port uses STARTTLS. A user can have Telegram, email or both, and gets messages on every
+channel they have.
+
 ## 💻 Usage
 
 ```bash
-python -m tracker add-user <leetcode_username> --chat-id <telegram_chat_id> --goal 3
+python -m tracker add-user <leetcode_username> --chat-id <telegram_chat_id> --email <address> --goal 3
+python -m tracker test-notify <username>   # send a test message on each of the user's channels
 python -m tracker sync --full          # first run: up to 5 years of calendar history
 python -m tracker stats <username>
 python -m tracker plan <username> --send
@@ -89,14 +96,54 @@ python -m tracker remind               # nudge anyone who hasn't solved today
 streamlit run dashboard.py
 ```
 
-### ⏰ Automate with cron
+### 📬 Email setup (Gmail)
 
-Times are in UTC, and LeetCode days roll over at 00:00 UTC.
+1. Turn on 2-Step Verification, then create an [app password](https://myaccount.google.com/apppasswords).
+2. Put it in `.env` (Gmail accepts it with or without the spaces):
+   ```ini
+   SMTP_HOST=smtp.gmail.com
+   SMTP_PORT=587
+   SMTP_USER=you@gmail.com
+   SMTP_PASSWORD=abcd efgh ijkl mnop
+   SMTP_FROM=you@gmail.com
+   ```
+3. Attach the address to a user and send a test:
+   ```bash
+   python -m tracker add-user <username> --email you@gmail.com
+   python -m tracker test-notify <username>   # prints "Sent." on success
+   ```
+
+Use `test-notify` to check your setup, not `remind` or `send-plans`: those record the day's message as sent
+even if delivery fails, so a failed run uses up that day's message.
+
+### ⏰ Automate
+
+| Job | Default time (local) | What it does |
+|---|---|---|
+| `sync` | every 3 hours | pulls the latest activity (the API only returns the last 20 accepted submissions) |
+| `send-plans` | 08:00 | sends each user's daily practice plan |
+| `remind` | 20:00, 23:00 | reminds anyone who hasn't solved today; at most one reminder per user per day, so 23:00 is a fallback |
+
+LeetCode days roll over at 00:00 UTC (05:30 IST), so both reminder times fall before the streak can break.
+
+**macOS (launchd).** Editing a crontab on macOS needs Full Disk Access for your terminal; launchd doesn't, and it
+runs jobs that were missed while the Mac was asleep as soon as it wakes. Jobs are skipped if the Mac is shut down.
+
+```bash
+scripts/install-launchd.sh          # install or update the three jobs
+scripts/install-launchd.sh remove   # remove them
+launchctl list | grep leetcode-tracker
+```
+
+Jobs are saved as `~/Library/LaunchAgents/com.leetcode-tracker.{sync,plans,remind}.plist` and write to
+`logs/sync.log`, `logs/plans.log` and `logs/remind.log`.
+
+**Linux (cron).** Cron uses the server's time zone; these lines match the times above:
 
 ```cron
-0 */3 * * *   cd /path/to/leetcode_tracker && .venv/bin/python -m tracker sync
-0 6 * * *     cd /path/to/leetcode_tracker && .venv/bin/python -m tracker send-plans
-0 18,22 * * * cd /path/to/leetcode_tracker && .venv/bin/python -m tracker remind
+0 */3 * * *   cd /path/to/leetcode_tracker && .venv/bin/python -m tracker sync       >> logs/cron.log 2>&1
+0 8 * * *     cd /path/to/leetcode_tracker && .venv/bin/python -m tracker send-plans >> logs/cron.log 2>&1
+0 20,23 * * * cd /path/to/leetcode_tracker && .venv/bin/python -m tracker remind     >> logs/cron.log 2>&1
 ```
 
 ## 🧪 Tests
@@ -110,6 +157,7 @@ pytest -q
 - The public API returns only the latest 20 accepted submissions, so sync every few hours to keep problem-level history complete.
 - The submission calendar counts all submissions, not only accepted ones.
 - The GraphQL API is unofficial and can change without notice.
+- A message that fails to send still counts as sent for that day, so it isn't retried until the next day.
 
 ## 🗺️ Roadmap
 

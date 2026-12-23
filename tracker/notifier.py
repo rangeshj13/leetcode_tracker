@@ -1,8 +1,11 @@
-"""Telegram notifications: daily plans and streak-protection reminders."""
+"""Notifications (Telegram and email): daily plans and streak-protection reminders."""
 from __future__ import annotations
 
 import logging
+import smtplib
+import ssl
 from datetime import datetime, timezone
+from email.message import EmailMessage
 
 import requests
 
@@ -27,6 +30,45 @@ def send_telegram(chat_id: str, text: str, token: str | None = None) -> bool:
     return resp.ok
 
 
+def send_email(to: str, subject: str, text: str) -> bool:
+    """Send a plain-text email over SMTP. Returns False (and logs) if SMTP isn't configured or fails."""
+    if not (config.smtp_host and config.smtp_from):
+        log.warning("SMTP_HOST / SMTP_FROM not set; email to %s not sent:\n%s", to, text)
+        return False
+    msg = EmailMessage()
+    msg["From"], msg["To"], msg["Subject"] = config.smtp_from, to, subject
+    msg.set_content(text)
+    try:
+        if config.smtp_port == 465:
+            server = smtplib.SMTP_SSL(config.smtp_host, config.smtp_port, timeout=15,
+                                      context=ssl.create_default_context())
+        else:
+            server = smtplib.SMTP(config.smtp_host, config.smtp_port, timeout=15)
+            server.starttls(context=ssl.create_default_context())
+        with server:
+            if config.smtp_user:
+                server.login(config.smtp_user, config.smtp_password)
+            server.send_message(msg)
+    except (OSError, smtplib.SMTPException) as exc:
+        log.error("Email to %s failed: %s", to, exc)
+        return False
+    return True
+
+
+def has_channel(user) -> bool:
+    return bool(user["telegram_chat_id"] or user["email"])
+
+
+def deliver(user, subject: str, text: str) -> bool:
+    """Send to every channel the user has set up. True if at least one delivery succeeded."""
+    ok = False
+    if user["telegram_chat_id"]:
+        ok |= send_telegram(user["telegram_chat_id"], text)
+    if user["email"]:
+        ok |= send_email(user["email"], subject, text)
+    return ok
+
+
 def streak_message(username: str, streak: analytics.StreakInfo) -> str | None:
     if streak.solved_today:
         return None
@@ -38,13 +80,22 @@ def streak_message(username: str, streak: analytics.StreakInfo) -> str | None:
             f"Start a new streak — one Easy is enough to begin.")
 
 
+def streak_subject(streak: analytics.StreakInfo) -> str:
+    if streak.at_risk:
+        return f"⚠️ Your {streak.current}-day LeetCode streak ends tonight"
+    return "👋 No LeetCode problem solved today yet"
+
+
 def send_streak_reminders(conn, client: LeetCodeClient, sync_first: bool = True) -> int:
-    """Remind every user with a chat id who hasn't solved anything today. Returns messages sent."""
+    """Remind every user with a notification channel who hasn't solved anything today.
+
+    Returns the number of users reminded.
+    """
     from .ingest import sync_user, today_utc
 
     sent = 0
     for user in db.list_users(conn):
-        if not user["telegram_chat_id"]:
+        if not has_channel(user):
             continue
         name = user["username"]
         if sync_first:
@@ -55,7 +106,7 @@ def send_streak_reminders(conn, client: LeetCodeClient, sync_first: bool = True)
         streak = analytics.compute_streaks(db.active_days(conn, name))
         msg = streak_message(name, streak)
         if msg and db.mark_notified(conn, name, today_utc(), "streak"):
-            sent += send_telegram(user["telegram_chat_id"], msg)
+            sent += deliver(user, streak_subject(streak), msg)
             conn.commit()
     return sent
 
@@ -65,12 +116,12 @@ def send_daily_plans(conn, client: LeetCodeClient) -> int:
 
     sent = 0
     for user in db.list_users(conn):
-        if not user["telegram_chat_id"]:
+        if not has_channel(user):
             continue
         name = user["username"]
         if not db.mark_notified(conn, name, today_utc(), "plan"):
             continue
         plan = planner.build_plan(conn, client, name)
-        sent += send_telegram(user["telegram_chat_id"], planner.format_plan(plan))
+        sent += deliver(user, f"📋 Your LeetCode plan for {today_utc()}", planner.format_plan(plan))
         conn.commit()
     return sent
